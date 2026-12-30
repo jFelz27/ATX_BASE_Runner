@@ -2,27 +2,31 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ATX 3D — Downtown Austin Photorealistic 3D Tiles</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>ATX 3D — Downtown Austin BASE Jump & Escape</title>
   </head>
   <body>
     <div id="cesiumContainer"></div>
 
     <!-- Top-left title & telemetry HUD -->
     <header id="hudTopLeft" class="panel">
-      <div class="eyebrow">GOOGLE PHOTOREALISTIC 3D TILES · AUSTIN, TX</div>
-      <h1>ATX 3D</h1>
+      <div class="eyebrow">PHOTOREALISTIC 3D TILES · AUSTIN, TX</div>
+      <h1>ATX BASE 3D</h1>
       <div id="statusRow">
         <span id="tileStatus" class="badge badge-warn">Waiting for API key</span>
-        <span id="modeBadge" class="badge">Orbit / Free</span>
+        <span id="modeBadge" class="badge">Rooftop Ready</span>
       </div>
       <div class="metrics">
         <div>
-          <span class="label">Altitude</span>
+          <span class="label">AGL Alt</span>
           <strong id="altReadout">—</strong>
         </div>
         <div>
-          <span class="label">From Capitol</span>
+          <span class="label">Speed</span>
+          <strong id="speedReadout">0 mph</strong>
+        </div>
+        <div>
+          <span class="label">Capitol</span>
           <strong id="distReadout">—</strong>
         </div>
       </div>
@@ -30,30 +34,62 @@
 
     <!-- Top-right quick controls -->
     <div id="hudTopRight" class="panel toolbar">
-      <button id="btnOrbit" class="btn active" title="Free 3D camera">Orbit</button>
-      <button id="btnWalk" class="btn" title="WASD street-level walk">Street Walk</button>
-      <button id="btnDrop" class="btn btn-accent" title="BASE drop from selected tower">BASE Drop</button>
+      <button id="btnPlay" class="btn btn-accent" title="Spawn on selected skyscraper roof">BASE Jump</button>
+      <button id="btnOrbit" class="btn" title="Free 3D explore camera">Free Orbit</button>
       <button id="btnKey" class="btn" title="Set or change Google Maps API key">API Key</button>
     </div>
 
+    <!-- Center action prompt / alert banner -->
+    <div id="actionBanner" class="panel" hidden>
+      <span id="actionBannerText">Press SPACE to jump off Waterline</span>
+      <button id="actionBannerBtn" class="btn btn-accent">JUMP</button>
+    </div>
+
+    <!-- Outcome modal (WASTED / BUSTED / ESCAPED) -->
+    <div id="outcomeOverlay" class="modal-backdrop" hidden>
+      <div class="modal panel outcome-card">
+        <div id="outcomeEyebrow" class="eyebrow">RUN COMPLETE</div>
+        <h2 id="outcomeTitle">ESCAPED!</h2>
+        <p id="outcomeDesc">You cleared the 1-mile Texas State Capitol perimeter.</p>
+        <div class="modal-actions">
+          <button id="retryBtn" class="btn btn-accent">Jump Again</button>
+          <button id="switchOrbitBtn" class="btn">Free Orbit</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Bottom-center tower picker -->
-    <nav id="towerBar" class="panel" aria-label="Downtown Austin landmarks">
+    <nav id="towerBar" class="panel" aria-label="Downtown Austin skyscrapers">
       <div id="towerButtons"></div>
     </nav>
 
     <!-- Bottom-left minimap radar -->
     <div id="minimapWrap" class="panel">
-      <canvas id="minimapCanvas" width="160" height="160"></canvas>
+      <canvas id="minimapCanvas" width="156" height="156"></canvas>
       <div class="minimap-caption">1.00 mi Capitol Escape Ring</div>
     </div>
 
-    <!-- Controls hint -->
+    <!-- Desktop controls hint -->
     <div id="controlsHint" class="panel">
-      <span><b>Drag</b> Look</span>
-      <span><b>Scroll</b> Zoom</span>
-      <span><b>WASD</b> Move (Walk/Drop)</span>
-      <span><b>Space</b> Deploy Chute</span>
+      <span><b>W/S</b> Forward/Brake</span>
+      <span><b>A/D</b> Turn/Steer</span>
+      <span><b>Space</b> Jump / Chute</span>
+      <span><b>Shift</b> Sprint</span>
       <span><b>R</b> Reset</span>
+    </div>
+
+    <!-- Mobile / Touch on-screen controls -->
+    <div id="touchControls">
+      <div class="touch-dpad">
+        <button class="tbtn t-up" data-key="KeyW" aria-label="Forward">▲</button>
+        <button class="tbtn t-left" data-key="KeyA" aria-label="Left">◀</button>
+        <button class="tbtn t-down" data-key="KeyS" aria-label="Back">▼</button>
+        <button class="tbtn t-right" data-key="KeyD" aria-label="Right">▶</button>
+      </div>
+      <div class="touch-actions">
+        <button id="touchSprintBtn" class="tbtn t-pill" data-key="ShiftLeft">SPRINT</button>
+        <button id="touchActionBtn" class="tbtn t-action">JUMP</button>
+      </div>
     </div>
 
     <!-- API Key modal -->
