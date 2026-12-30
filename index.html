@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ATX 3D — Downtown Austin Photorealistic 3D Tiles</title>
+  </head>
+  <body>
+    <div id="cesiumContainer"></div>
+
+    <!-- Top-left title & telemetry HUD -->
+    <header id="hudTopLeft" class="panel">
+      <div class="eyebrow">GOOGLE PHOTOREALISTIC 3D TILES · AUSTIN, TX</div>
+      <h1>ATX 3D</h1>
+      <div id="statusRow">
+        <span id="tileStatus" class="badge badge-warn">Waiting for API key</span>
+        <span id="modeBadge" class="badge">Orbit / Free</span>
+      </div>
+      <div class="metrics">
+        <div>
+          <span class="label">Altitude</span>
+          <strong id="altReadout">—</strong>
+        </div>
+        <div>
+          <span class="label">From Capitol</span>
+          <strong id="distReadout">—</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- Top-right quick controls -->
+    <div id="hudTopRight" class="panel toolbar">
+      <button id="btnOrbit" class="btn active" title="Free 3D camera">Orbit</button>
+      <button id="btnWalk" class="btn" title="WASD street-level walk">Street Walk</button>
+      <button id="btnDrop" class="btn btn-accent" title="BASE drop from selected tower">BASE Drop</button>
+      <button id="btnKey" class="btn" title="Set or change Google Maps API key">API Key</button>
+    </div>
+
+    <!-- Bottom-center tower picker -->
+    <nav id="towerBar" class="panel" aria-label="Downtown Austin landmarks">
+      <div id="towerButtons"></div>
+    </nav>
+
+    <!-- Bottom-left minimap radar -->
+    <div id="minimapWrap" class="panel">
+      <canvas id="minimapCanvas" width="160" height="160"></canvas>
+      <div class="minimap-caption">1.00 mi Capitol Escape Ring</div>
+    </div>
+
+    <!-- Controls hint -->
+    <div id="controlsHint" class="panel">
+      <span><b>Drag</b> Look</span>
+      <span><b>Scroll</b> Zoom</span>
+      <span><b>WASD</b> Move (Walk/Drop)</span>
+      <span><b>Space</b> Deploy Chute</span>
+      <span><b>R</b> Reset</span>
+    </div>
+
+    <!-- API Key modal -->
+    <div id="keyModal" class="modal-backdrop">
+      <div class="modal panel">
+        <div class="eyebrow">SETUP · ONE-TIME</div>
+        <h2>Connect Google Photorealistic 3D Tiles</h2>
+        <p>
+          Paste a Google Maps Platform API key with the <strong>Map Tiles API</strong> enabled.
+          It stays only in your browser (<code>localStorage</code>) unless you set
+          <code>VITE_GOOGLE_MAPS_API_KEY</code> in Vercel / <code>.env</code>.
+        </p>
+        <input
+          id="apiKeyInput"
+          type="password"
+          placeholder="AIzaSy..."
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div id="keyError" class="error-text" hidden></div>
+        <div class="modal-actions">
+          <button id="saveKeyBtn" class="btn btn-accent">Load Real 3D Austin</button>
+          <button id="cancelKeyBtn" class="btn" hidden>Close</button>
+        </div>
+        <p class="fine-print">
+          Tip: Restrict your key by HTTP referrer in Google Cloud Console so only your URL can use it.
+        </p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
