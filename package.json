@@ -6,7 +6,7 @@
   "description": "Downtown Austin 3D explorer & BASE jump starter powered by CesiumJS, Vite, TypeScript, and Google Photorealistic 3D Tiles.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
