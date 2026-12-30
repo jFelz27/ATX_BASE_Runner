@@ -2,7 +2,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './style.css';
 import * as Cesium from 'cesium';
 import {
-  AUSTIN_GROUND_ELEVATION_M,
+  AUSTIN_ELLIPSOID_GROUND_M,
   AUSTIN_TOWERS,
   CONGRESS_BRIDGE,
   TEXAS_CAPITOL,
@@ -80,7 +80,7 @@ viewer.scene.postProcessStages.fxaa.enabled = true;
 // 1-mile Texas State Capitol escape boundary ring
 viewer.entities.add({
   name: '1-Mile Capitol Escape Ring',
-  position: Cesium.Cartesian3.fromDegrees(TEXAS_CAPITOL.lng, TEXAS_CAPITOL.lat, AUSTIN_GROUND_ELEVATION_M),
+  position: Cesium.Cartesian3.fromDegrees(TEXAS_CAPITOL.lng, TEXAS_CAPITOL.lat, AUSTIN_ELLIPSOID_GROUND_M),
   ellipse: {
     semiMajorAxis: TEXAS_CAPITOL.escapeRadiusMeters,
     semiMinorAxis: TEXAS_CAPITOL.escapeRadiusMeters,
@@ -94,7 +94,7 @@ viewer.entities.add({
 
 viewer.entities.add({
   name: TEXAS_CAPITOL.name,
-  position: Cesium.Cartesian3.fromDegrees(TEXAS_CAPITOL.lng, TEXAS_CAPITOL.lat, AUSTIN_GROUND_ELEVATION_M + 115),
+  position: Cesium.Cartesian3.fromDegrees(TEXAS_CAPITOL.lng, TEXAS_CAPITOL.lat, AUSTIN_ELLIPSOID_GROUND_M + 115),
   point: {
     pixelSize: 10,
     color: Cesium.Color.fromCssColorString('#f97316'),
@@ -114,32 +114,48 @@ viewer.entities.add({
   },
 });
 
+// Subtle ground contact shadow disc draped onto the 3D Tiles right beneath the runner's boots
+const shadowEntity = viewer.entities.add({
+  position: Cesium.Cartesian3.fromDegrees(AUSTIN_TOWERS[0].lng, AUSTIN_TOWERS[0].lat, AUSTIN_ELLIPSOID_GROUND_M),
+  ellipse: {
+    semiMajorAxis: 0.95,
+    semiMinorAxis: 0.95,
+    material: Cesium.Color.BLACK.withAlpha(0.45),
+    classificationType: Cesium.ClassificationType.CESIUM_3D_TILE,
+  },
+  show: false,
+});
+
 let tileset: Cesium.Cesium3DTileset | null = null;
 let skydiverModel: Cesium.Model | null = null;
 let parachuteModel: Cesium.Model | null = null;
 
-// Load physical 3D skydiver & 7-cell ram-air parachute GLB models
+// Load physical 3D skydiver & 7-cell ram-air parachute GLB models (+Z forward, +Y up)
 async function loadPlayerModels() {
   try {
     const startPos = Cesium.Cartesian3.fromDegrees(
       AUSTIN_TOWERS[0].lng,
       AUSTIN_TOWERS[0].lat,
-      AUSTIN_GROUND_ELEVATION_M + AUSTIN_TOWERS[0].heightMeters
+      AUSTIN_ELLIPSOID_GROUND_M + AUSTIN_TOWERS[0].heightMeters
     );
     const initialMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(startPos);
 
     skydiverModel = await Cesium.Model.fromGltfAsync({
       url: '/models/skydiver.glb',
       modelMatrix: initialMatrix,
+      upAxis: Cesium.Axis.Y,
+      forwardAxis: Cesium.Axis.Z,
       scale: 1.0,
-      minimumPixelSize: 28,
-      maximumScale: 3.0,
+      minimumPixelSize: 24,
+      maximumScale: 2.5,
     });
     viewer.scene.primitives.add(skydiverModel);
 
     parachuteModel = await Cesium.Model.fromGltfAsync({
       url: '/models/parachute.glb',
       modelMatrix: initialMatrix,
+      upAxis: Cesium.Axis.Y,
+      forwardAxis: Cesium.Axis.Z,
       scale: 1.0,
       show: false,
     });
@@ -155,16 +171,18 @@ let selectedTower: AustinLandmark = AUSTIN_TOWERS[0];
 let phase: GamePhase = 'rooftop';
 let playerLat = selectedTower.lat;
 let playerLng = selectedTower.lng;
-let playerAlt = AUSTIN_GROUND_ELEVATION_M + selectedTower.heightMeters + 6;
-let headingRad = Cesium.Math.toRadians(200); // Facing downtown / south
+let playerAlt = AUSTIN_ELLIPSOID_GROUND_M + selectedTower.heightMeters;
+let roofLocked = false;
+let headingRad = Cesium.Math.toRadians(195); // Looking down Congress Ave toward Lady Bird Lake
 let bodyPitchRad = 0;
 let bodyRollRad = 0;
 let forwardSpeed = 0; // m/s
 let verticalSpeed = 0; // m/s
-let chuteInflate = 0; // 0..1 smooth canopy bloom
+let chuteInflate = 0;
+let onScooter = false;
 let runStartTime = 0;
-let surfaceSampleTick = 0;
-let cachedGroundAlt = AUSTIN_GROUND_ELEVATION_M;
+let frameCount = 0;
+let lastSampledSurfaceAlt: number | null = null;
 let cops: CopUnit[] = [];
 
 // Keyboard + touch state
@@ -175,6 +193,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
     triggerPrimaryAction();
+  }
+  if (e.code === 'KeyE' && phase === 'ground') {
+    toggleScooter();
   }
   if (e.code === 'KeyR') {
     spawnOnRooftop(selectedTower);
@@ -207,27 +228,74 @@ touchActionBtn.addEventListener('pointerdown', (e) => {
 });
 actionBannerBtn.addEventListener('click', () => triggerPrimaryAction());
 
+function toggleScooter() {
+  onScooter = !onScooter;
+  updatePhaseUI();
+}
+
 function triggerPrimaryAction() {
   if (phase === 'rooftop') {
-    // Leap off the building!
+    // Athletic forward vault off the building roof!
     phase = 'freefall';
-    forwardSpeed = 14;
-    verticalSpeed = -4;
+    forwardSpeed = 22;
+    verticalSpeed = 4.5;
     runStartTime = performance.now();
     updatePhaseUI();
   } else if (phase === 'freefall') {
-    // Deploy the 7-cell ram-air parachute!
     phase = 'chute';
     chuteInflate = 0.15;
     if (parachuteModel) parachuteModel.show = true;
     updatePhaseUI();
   } else if (phase === 'chute') {
-    // Cutaway back to freefall if desired
     phase = 'freefall';
     if (parachuteModel) parachuteModel.show = false;
     updatePhaseUI();
+  } else if (phase === 'ground') {
+    toggleScooter();
   } else if (phase === 'ended') {
     spawnOnRooftop(selectedTower);
+  }
+}
+
+/** Synchronously sample the real Google Photorealistic 3D Tiles height at (lat, lng). */
+function sampleTilesHeightSync(lat: number, lng: number): number | null {
+  if (!tileset) return null;
+  try {
+    const exclude: unknown[] = [];
+    if (skydiverModel) exclude.push(skydiverModel);
+    if (parachuteModel) exclude.push(parachuteModel);
+    const h = viewer.scene.sampleHeight(Cesium.Cartographic.fromDegrees(lng, lat), exclude);
+    // Valid Austin WGS84 ellipsoidal heights range from ~80 m (river) to ~550 m (tallest roofs)
+    if (typeof h === 'number' && Number.isFinite(h) && h > 70 && h < 600) {
+      return h;
+    }
+  } catch {
+    // Tile not rendered yet
+  }
+  return null;
+}
+
+/** Async high-detail roof snap right after choosing a skyscraper. */
+async function snapToRoofMostDetailed(tower: AustinLandmark) {
+  if (!tileset) return;
+  try {
+    const exclude: unknown[] = [];
+    if (skydiverModel) exclude.push(skydiverModel);
+    if (parachuteModel) exclude.push(parachuteModel);
+    const results = await viewer.scene.sampleHeightMostDetailed(
+      [Cesium.Cartographic.fromDegrees(tower.lng, tower.lat)],
+      exclude
+    );
+    const h = results?.[0]?.height;
+    if (phase === 'rooftop' && selectedTower.id === tower.id && typeof h === 'number' && Number.isFinite(h) && h > 140) {
+      playerAlt = h;
+      lastSampledSurfaceAlt = h;
+      roofLocked = true;
+      updatePlayerTransforms();
+      updateChaseCamera();
+    }
+  } catch {
+    // Fallback to live per-frame sampleHeight polling
   }
 }
 
@@ -243,12 +311,12 @@ function spawnCopsAroundPlayer() {
   const count = 4;
   for (let i = 0; i < count; i++) {
     const ang = (i / count) * Math.PI * 2 + 0.5;
-    const dist = 135 + i * 35; // meters away on surrounding streets
+    const dist = 140 + i * 35;
     const dLat = (Math.cos(ang) * dist) / 110540;
     const dLng = (Math.sin(ang) * dist) / (111320 * Math.cos((playerLat * Math.PI) / 180));
     const lat = playerLat + dLat;
     const lng = playerLng + dLng;
-    const alt = cachedGroundAlt + 2;
+    const alt = playerAlt + 2.5;
 
     const entity = viewer.entities.add({
       position: Cesium.Cartesian3.fromDegrees(lng, lat, alt),
@@ -270,12 +338,13 @@ function spawnCopsAroundPlayer() {
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
     });
-    cops.push({ lat, lng, alt, speedMps: 10.2 + i * 0.7, entity });
+    cops.push({ lat, lng, alt, speedMps: 11.0 + i * 0.6, entity });
   }
 }
 
 function endRun(type: 'wasted' | 'busted' | 'escaped') {
   phase = 'ended';
+  onScooter = false;
   if (parachuteModel) parachuteModel.show = false;
   outcomeOverlay.hidden = false;
   actionBanner.hidden = true;
@@ -295,7 +364,7 @@ function endRun(type: 'wasted' | 'busted' | 'escaped') {
     outcomeEyebrow.textContent = `ESCAPED IN ${elapsedSec}s`;
     outcomeTitle.textContent = 'ESCAPED!';
     outcomeTitle.style.color = '#86efac';
-    outcomeDesc.textContent = `You jumped off ${selectedTower.name}, landed in downtown Austin, and cleared the 1.00-mile Capitol radius!`;
+    outcomeDesc.textContent = `You jumped off ${selectedTower.name}, landed on the Austin streets, and cleared the 1.00-mile Capitol radius!`;
   }
   updatePhaseUI();
 }
@@ -319,7 +388,7 @@ function updatePhaseUI() {
   } else if (phase === 'rooftop') {
     modeBadgeEl.textContent = `${selectedTower.name} Roof`;
     modeBadgeEl.className = 'badge badge-ok';
-    actionBannerText.textContent = `Ready on ${selectedTower.name} (${selectedTower.heightFeet} ft)`;
+    actionBannerText.textContent = `Walk to the ledge or press SPACE to jump off ${selectedTower.name}`;
     actionBannerBtn.textContent = 'JUMP OFF';
     touchActionBtn.textContent = 'JUMP';
     actionBanner.hidden = false;
@@ -333,16 +402,18 @@ function updatePhaseUI() {
   } else if (phase === 'chute') {
     modeBadgeEl.textContent = 'PARACHUTE OPEN';
     modeBadgeEl.className = 'badge badge-ok';
-    actionBannerText.textContent = 'Glide to the streets · Land to start escape';
+    actionBannerText.textContent = 'Glide down to the streets · Land to start escape';
     actionBannerBtn.textContent = 'CUTAWAY';
     touchActionBtn.textContent = 'CUT';
     actionBanner.hidden = false;
   } else if (phase === 'ground') {
-    modeBadgeEl.textContent = 'APD PURSUIT!';
-    modeBadgeEl.className = 'badge badge-danger';
-    actionBannerText.textContent = 'Cops on your tail — Sprint outside the 1.00 mi orange ring!';
-    actionBannerBtn.textContent = 'RESET';
-    touchActionBtn.textContent = 'RUN';
+    modeBadgeEl.textContent = onScooter ? 'LIME SCOOTER ESCAPE!' : 'ON FOOT · APD PURSUIT!';
+    modeBadgeEl.className = onScooter ? 'badge badge-ok' : 'badge badge-danger';
+    actionBannerText.textContent = onScooter
+      ? 'Riding Lime Scooter (~48 mph) — Clear the 1.00 mi orange ring!'
+      : 'Cops chasing! Sprint (Shift) or grab a Lime Scooter (E / Space)!';
+    actionBannerBtn.textContent = onScooter ? 'DISMOUNT' : 'GRAB SCOOTER';
+    touchActionBtn.textContent = onScooter ? 'FOOT' : 'SCOOT';
     actionBanner.hidden = false;
   }
 }
@@ -352,13 +423,15 @@ function spawnOnRooftop(tower: AustinLandmark) {
   updateTowerButtonHighlight();
   clearCops();
   outcomeOverlay.hidden = true;
+  onScooter = false;
+  roofLocked = false;
 
-  // Slightly offset to the south-west edge of the rooftop so the jump clears the facade
-  playerLat = tower.lat - 0.00012;
-  playerLng = tower.lng - 0.00008;
-  playerAlt = AUSTIN_GROUND_ELEVATION_M + tower.heightMeters + 8;
-  cachedGroundAlt = AUSTIN_GROUND_ELEVATION_M;
-  headingRad = Cesium.Math.toRadians(200);
+  // Spawn directly on the rooftop center of the actual building
+  playerLat = tower.lat;
+  playerLng = tower.lng;
+  playerAlt = AUSTIN_ELLIPSOID_GROUND_M + tower.heightMeters;
+  lastSampledSurfaceAlt = null;
+  headingRad = Cesium.Math.toRadians(195);
   bodyPitchRad = 0;
   bodyRollRad = 0;
   forwardSpeed = 0;
@@ -368,21 +441,26 @@ function spawnOnRooftop(tower: AustinLandmark) {
 
   if (skydiverModel) skydiverModel.show = true;
   if (parachuteModel) parachuteModel.show = false;
+  shadowEntity.show = true;
 
   updatePhaseUI();
   updatePlayerTransforms();
   updateChaseCamera();
+
+  // Immediately lock feet onto the exact rendered Google 3D Tiles rooftop height
+  void snapToRoofMostDetailed(tower);
 }
 
 function enterOrbitMode() {
   phase = 'orbit';
   outcomeOverlay.hidden = true;
+  shadowEntity.show = false;
   updatePhaseUI();
   viewer.camera.flyTo({
     destination: Cesium.Cartesian3.fromDegrees(
       selectedTower.lng + 0.0022,
       selectedTower.lat - 0.0028,
-      AUSTIN_GROUND_ELEVATION_M + selectedTower.heightMeters + 140
+      AUSTIN_ELLIPSOID_GROUND_M + selectedTower.heightMeters + 120
     ),
     orientation: {
       heading: Cesium.Math.toRadians(325),
@@ -473,66 +551,77 @@ apiKeyInput.addEventListener('keydown', (e) => {
 });
 
 // Sync 3D skydiver & parachute model matrices to player GPS + pose
-function updatePlayerTransforms() {
-  const pos = Cesium.Cartesian3.fromDegrees(playerLng, playerLat, playerAlt);
-  // In Cesium, heading=0 points East (+X in our GLB). Our player headingRad=0 points North,
-  // so modelHeading = headingRad - Math.PI/2 aligns +X with the movement direction.
-  const modelHeading = headingRad - Math.PI / 2;
+// Both GLBs use glTF 2.0 +Z forward, +Y up -> Cesium aligns +Z with local +X (East at heading=0).
+// Our compass headingRad=0 is North, so cesiumHeading = headingRad - PI/2 puts his back (-Z) directly toward the camera!
+function updatePlayerTransforms(strideBounceM = 0) {
+  const pos = Cesium.Cartesian3.fromDegrees(playerLng, playerLat, playerAlt + strideBounceM);
+  const cesiumHeading = headingRad - Math.PI / 2;
 
   if (skydiverModel) {
-    const hpr = new Cesium.HeadingPitchRoll(modelHeading, bodyPitchRad, bodyRollRad);
+    const hpr = new Cesium.HeadingPitchRoll(cesiumHeading, bodyPitchRad, bodyRollRad);
     skydiverModel.modelMatrix = Cesium.Transforms.headingPitchRollToFixedFrame(pos, hpr);
   }
 
   if (parachuteModel && parachuteModel.show) {
-    const hpr = new Cesium.HeadingPitchRoll(modelHeading, bodyPitchRad * 0.25, bodyRollRad * 0.65);
+    const hpr = new Cesium.HeadingPitchRoll(cesiumHeading, bodyPitchRad * 0.25, bodyRollRad * 0.6);
     const mat = Cesium.Transforms.headingPitchRollToFixedFrame(pos, hpr);
-    const s = Math.max(0.1, chuteInflate);
+    const s = Math.max(0.12, chuteInflate);
     Cesium.Matrix4.multiplyByScale(mat, new Cesium.Cartesian3(s, s, s), mat);
     parachuteModel.modelMatrix = mat;
   }
+
+  // Keep ground shadow directly beneath boots on rooftop & street
+  if (phase === 'rooftop' || phase === 'ground') {
+    shadowEntity.show = true;
+    shadowEntity.position = new Cesium.ConstantPositionProperty(
+      Cesium.Cartesian3.fromDegrees(playerLng, playerLat, playerAlt)
+    );
+  } else {
+    shadowEntity.show = false;
+  }
 }
 
-// Smooth angled 3rd-person chase camera looking right over the jumper into 3D Austin
+// Behind-the-back 3rd-person chase camera looking forward over the player's shoulders
 function updateChaseCamera() {
   if (phase === 'orbit') return;
 
   const pos = Cesium.Cartesian3.fromDegrees(playerLng, playerLat, playerAlt);
   const enu = Cesium.Transforms.eastNorthUpToFixedFrame(pos);
 
-  // Local ENU direction vector for player's heading (0 = North, PI/2 = East)
+  // Forward unit vector in local ENU (compass headingRad: 0=North, PI/2=East)
   const fx = Math.sin(headingRad);
   const fy = Math.cos(headingRad);
 
-  let backDist = 11;
-  let upDist = 5.5;
-  let lookAhead = 14;
-  let lookDown = -2;
+  let backDist = 7.5;
+  let upDist = 3.2;
+  let lookAhead = 18;
+  let lookZ = 1.6;
 
   if (phase === 'rooftop') {
-    backDist = 9.5;
-    upDist = 4.8;
-    lookAhead = 22;
-    lookDown = -4;
+    backDist = 7.5;
+    upDist = 3.5;
+    lookAhead = 28;
+    lookZ = -2.0; // Looks past the player's back across the rooftop ledge & skyline
   } else if (phase === 'freefall') {
-    backDist = 13;
-    upDist = 9.5;
-    lookAhead = 18;
-    lookDown = -14; // Steep 3D parallax view down into downtown streets
+    backDist = 9.5;
+    upDist = 7.2;
+    lookAhead = 14;
+    lookZ = -12; // Behind & above his backpack looking down into downtown Austin
   } else if (phase === 'chute') {
-    backDist = 18;
-    upDist = 9.5;
+    backDist = 15.5;
+    upDist = 8.2;
     lookAhead = 24;
-    lookDown = -8;
+    lookZ = -5;
   } else if (phase === 'ground') {
-    backDist = 10.5;
-    upDist = 4.6;
-    lookAhead = 18;
-    lookDown = 1.6;
+    // Tight GTA street-level 3rd-person view right behind the runner
+    backDist = onScooter ? 7.2 : 5.8;
+    upDist = onScooter ? 3.0 : 2.5;
+    lookAhead = 22;
+    lookZ = 1.75;
   }
 
   const camLocal = new Cesium.Cartesian3(-fx * backDist, -fy * backDist, upDist);
-  const targetLocal = new Cesium.Cartesian3(fx * lookAhead, fy * lookAhead, lookDown);
+  const targetLocal = new Cesium.Cartesian3(fx * lookAhead, fy * lookAhead, lookZ);
 
   const camWorld = Cesium.Matrix4.multiplyByPoint(enu, camLocal, new Cesium.Cartesian3());
   const targetWorld = Cesium.Matrix4.multiplyByPoint(enu, targetLocal, new Cesium.Cartesian3());
@@ -584,21 +673,18 @@ function drawMinimap(lat: number, lng: number, heading: number) {
     return { x: cx + dxMeters / metersPerPx, y: cy - dyMeters / metersPerPx };
   };
 
-  // Congress Bridge
   const bridge = toXY(CONGRESS_BRIDGE.lat, CONGRESS_BRIDGE.lng);
   mmCtx.fillStyle = '#38bdf8';
   mmCtx.beginPath();
   mmCtx.arc(bridge.x, bridge.y, 2.5, 0, Math.PI * 2);
   mmCtx.fill();
 
-  // Towers
   mmCtx.fillStyle = 'rgba(255,255,255,0.4)';
   for (const t of AUSTIN_TOWERS) {
     const p = toXY(t.lat, t.lng);
     mmCtx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
   }
 
-  // Flashing APD cops on minimap
   const flashBlue = Math.floor(performance.now() / 180) % 2 === 0;
   for (const c of cops) {
     const cp = toXY(c.lat, c.lng);
@@ -608,13 +694,11 @@ function drawMinimap(lat: number, lng: number, heading: number) {
     mmCtx.fill();
   }
 
-  // Capitol
   mmCtx.fillStyle = '#f97316';
   mmCtx.beginPath();
   mmCtx.arc(cx, cy, 3.5, 0, Math.PI * 2);
   mmCtx.fill();
 
-  // Player arrow
   const pl = toXY(lat, lng);
   mmCtx.save();
   mmCtx.translate(pl.x, pl.y);
@@ -636,6 +720,7 @@ viewer.scene.preUpdate.addEventListener(() => {
   const now = performance.now();
   const dt = Math.min((now - lastMs) / 1000, 0.05);
   lastMs = now;
+  frameCount++;
 
   const steerLeft = keys.has('KeyA') || keys.has('ArrowLeft');
   const steerRight = keys.has('KeyD') || keys.has('ArrowRight');
@@ -645,65 +730,85 @@ viewer.scene.preUpdate.addEventListener(() => {
 
   if (phase !== 'orbit' && phase !== 'ended') {
     const turnInput = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+    let strideBounceM = 0;
 
-    // Periodically sample the real Google Photorealistic 3D Tiles surface height under the player
-    surfaceSampleTick++;
-    if (tileset && surfaceSampleTick % 6 === 0 && (phase === 'freefall' || phase === 'chute' || phase === 'ground')) {
-      try {
-        const exclude: unknown[] = [];
-        if (skydiverModel) exclude.push(skydiverModel);
-        if (parachuteModel) exclude.push(parachuteModel);
-        const sampled = viewer.scene.sampleHeight(
-          Cesium.Cartographic.fromDegrees(playerLng, playerLat),
-          exclude
-        );
-        if (typeof sampled === 'number' && Number.isFinite(sampled) && sampled > 100 && sampled < 650) {
-          cachedGroundAlt = sampled;
-        }
-      } catch {
-        // Keep previous cachedGroundAlt if tile not yet loaded
+    // Sample the exact Google Photorealistic 3D Tiles surface directly beneath the player
+    const shouldSampleNow =
+      phase === 'ground' ||
+      phase === 'rooftop' ||
+      frameCount % 2 === 0;
+
+    if (shouldSampleNow) {
+      const sampled = sampleTilesHeightSync(playerLat, playerLng);
+      if (sampled !== null) {
+        lastSampledSurfaceAlt = sampled;
       }
     }
 
     if (phase === 'rooftop') {
-      headingRad += turnInput * 1.6 * dt;
-      bodyPitchRad += (0 - bodyPitchRad) * Math.min(1, dt * 8);
-      bodyRollRad += (0 - bodyRollRad) * Math.min(1, dt * 8);
-      forwardSpeed = 0;
+      // Walk around on the real 3D skyscraper roof!
+      headingRad += turnInput * 2.1 * dt;
+      const walkTarget = moveFwd ? 6.5 : moveBack ? -3.5 : 0;
+      forwardSpeed += (walkTarget - forwardSpeed) * Math.min(1, dt * 10);
       verticalSpeed = 0;
+
+      // Snap boots flush onto the actual 3D Tiles roof surface as tiles refine
+      if (lastSampledSurfaceAlt !== null) {
+        if (!roofLocked) {
+          playerAlt = lastSampledSurfaceAlt;
+          roofLocked = true;
+        } else if (playerAlt - lastSampledSurfaceAlt > 8.0) {
+          // Player walked right off the rooftop ledge — transition naturally into freefall!
+          phase = 'freefall';
+          forwardSpeed = Math.max(10, forwardSpeed + 4);
+          verticalSpeed = -2;
+          runStartTime = performance.now();
+          updatePhaseUI();
+        } else {
+          playerAlt += (lastSampledSurfaceAlt - playerAlt) * Math.min(1, dt * 12);
+        }
+      }
+
+      const moving = Math.abs(forwardSpeed) > 0.6;
+      strideBounceM = moving ? Math.abs(Math.sin(now * 0.013)) * 0.12 : 0;
+      bodyPitchRad += ((forwardSpeed > 0.8 ? -0.1 : 0) - bodyPitchRad) * Math.min(1, dt * 10);
+      bodyRollRad += ((moving ? Math.sin(now * 0.013) * 0.06 : 0) - bodyRollRad) * Math.min(1, dt * 10);
     } else if (phase === 'freefall') {
       headingRad += turnInput * 1.9 * dt;
       const targetFwd = moveFwd ? 32 : moveBack ? 10 : 18;
       forwardSpeed += (targetFwd - forwardSpeed) * Math.min(1, dt * 3);
-      verticalSpeed = Math.max(-54, verticalSpeed - 18 * dt); // Accelerate to terminal velocity
+      verticalSpeed = Math.max(-54, verticalSpeed - 18 * dt);
 
-      // Horizontal skydiving belly-to-earth pose + banking into turns
-      bodyPitchRad += (-1.28 - bodyPitchRad) * Math.min(1, dt * 5);
-      bodyRollRad += (turnInput * 0.55 - bodyRollRad) * Math.min(1, dt * 6);
+      // Belly-to-earth dive pose (face/chest down, orange backpack up toward camera)
+      bodyPitchRad += (-1.25 - bodyPitchRad) * Math.min(1, dt * 5);
+      bodyRollRad += (turnInput * 0.5 - bodyRollRad) * Math.min(1, dt * 6);
     } else if (phase === 'chute') {
       chuteInflate = Math.min(1, chuteInflate + dt * 2.4);
-      headingRad += turnInput * 1.45 * dt;
+      headingRad += turnInput * 1.5 * dt;
       const targetFwd = moveFwd ? 24 : moveBack ? 8 : 16;
       forwardSpeed += (targetFwd - forwardSpeed) * Math.min(1, dt * 3.5);
       verticalSpeed += (-6.8 - verticalSpeed) * Math.min(1, dt * 4.5);
 
-      // Upright in harness, gentle banking
-      bodyPitchRad += (-0.12 - bodyPitchRad) * Math.min(1, dt * 5);
+      // Upright under canopy with smooth turn banking
+      bodyPitchRad += (-0.1 - bodyPitchRad) * Math.min(1, dt * 5);
       bodyRollRad += (turnInput * 0.35 - bodyRollRad) * Math.min(1, dt * 5);
     } else if (phase === 'ground') {
-      headingRad += turnInput * 2.4 * dt;
-      const maxGroundSpeed = sprinting ? 14.5 : 8.5;
+      headingRad += turnInput * (onScooter ? 2.1 : 2.6) * dt;
+      const maxGroundSpeed = onScooter ? 22.0 : sprinting ? 14.5 : 8.5;
       const targetFwd = moveFwd ? maxGroundSpeed : moveBack ? -4.5 : 0;
       forwardSpeed += (targetFwd - forwardSpeed) * Math.min(1, dt * 10);
       verticalSpeed = 0;
 
-      // Subtle running lean
-      const runBob = Math.abs(forwardSpeed) > 1 ? Math.sin(now * 0.016) * 0.08 : 0;
-      bodyPitchRad += ((forwardSpeed > 1 ? -0.18 : 0) - bodyPitchRad) * Math.min(1, dt * 8);
-      bodyRollRad += (runBob - bodyRollRad) * Math.min(1, dt * 10);
+      const moving = Math.abs(forwardSpeed) > 0.8;
+      const strideFreq = sprinting ? 0.019 : 0.014;
+      strideBounceM = !onScooter && moving ? Math.abs(Math.sin(now * strideFreq)) * 0.18 : 0;
+      bodyPitchRad += ((forwardSpeed > 1 ? (onScooter ? -0.14 : -0.22) : 0) - bodyPitchRad) * Math.min(1, dt * 9);
+      bodyRollRad +=
+        ((onScooter ? turnInput * 0.28 : moving ? Math.sin(now * strideFreq) * 0.09 : 0) - bodyRollRad) *
+        Math.min(1, dt * 10);
     }
 
-    // Integrate GPS position
+    // Integrate GPS movement
     const metersNorth = Math.cos(headingRad) * forwardSpeed * dt;
     const metersEast = Math.sin(headingRad) * forwardSpeed * dt;
     playerLat += metersNorth / 110540;
@@ -711,9 +816,9 @@ viewer.scene.preUpdate.addEventListener(() => {
 
     if (phase === 'freefall' || phase === 'chute') {
       playerAlt += verticalSpeed * dt;
-      const touchAlt = Math.max(AUSTIN_GROUND_ELEVATION_M, cachedGroundAlt);
-      if (playerAlt <= touchAlt + 0.5) {
-        playerAlt = touchAlt + 0.5;
+      const groundTarget = lastSampledSurfaceAlt ?? AUSTIN_ELLIPSOID_GROUND_M;
+      if (playerAlt <= groundTarget + 0.15) {
+        playerAlt = groundTarget;
         if (phase === 'freefall' && verticalSpeed < -18) {
           endRun('wasted');
         } else {
@@ -724,9 +829,17 @@ viewer.scene.preUpdate.addEventListener(() => {
         }
       }
     } else if (phase === 'ground') {
-      // Smoothly follow sampled 3D tile elevation on streets
-      const targetAlt = Math.max(AUSTIN_GROUND_ELEVATION_M, cachedGroundAlt) + 0.4;
-      playerAlt += (targetAlt - playerAlt) * Math.min(1, dt * 8);
+      // Lock boots flush onto the actual 3D street pavement (no floating!)
+      if (lastSampledSurfaceAlt !== null) {
+        // Ignore sudden vertical spikes (like brushing past a building wall/tree canopy)
+        const diff = lastSampledSurfaceAlt - playerAlt;
+        if (diff > -12 && diff < 3.5) {
+          playerAlt += diff * Math.min(1, dt * 18);
+        } else if (diff <= -12) {
+          // Stepped off a bridge/curb/terrace -> drop quickly to lower street
+          playerAlt += diff * Math.min(1, dt * 8);
+        }
+      }
 
       // Update pursuing APD units
       const flashBlue = Math.floor(now / 180) % 2 === 0;
@@ -734,14 +847,14 @@ viewer.scene.preUpdate.addEventListener(() => {
         const dLatM = (playerLat - c.lat) * 110540;
         const dLngM = (playerLng - c.lng) * 111320 * Math.cos((playerLat * Math.PI) / 180);
         const dist = Math.hypot(dLatM, dLngM);
-        if (dist < 15) {
+        if (dist < 14) {
           endRun('busted');
           break;
         }
         const step = c.speedMps * dt;
         c.lat += ((dLatM / dist) * step) / 110540;
         c.lng += ((dLngM / dist) * step) / (111320 * Math.cos((playerLat * Math.PI) / 180));
-        c.alt = playerAlt + 2.5;
+        c.alt = playerAlt + 2.2;
         c.entity.position = new Cesium.ConstantPositionProperty(
           Cesium.Cartesian3.fromDegrees(c.lng, c.lat, c.alt)
         );
@@ -752,14 +865,14 @@ viewer.scene.preUpdate.addEventListener(() => {
         }
       }
 
-      // Check 1.00-mile Capitol escape win condition!
+      // Check 1.00-mile Capitol escape win condition
       const distFromCap = distanceMeters(playerLat, playerLng, TEXAS_CAPITOL.lat, TEXAS_CAPITOL.lng);
       if (distFromCap >= TEXAS_CAPITOL.escapeRadiusMeters) {
         endRun('escaped');
       }
     }
 
-    updatePlayerTransforms();
+    updatePlayerTransforms(strideBounceM);
     updateChaseCamera();
   }
 
@@ -767,7 +880,8 @@ viewer.scene.preUpdate.addEventListener(() => {
   let hudLat = playerLat;
   let hudLng = playerLng;
   let hudHeading = headingRad;
-  let aglM = Math.max(0, playerAlt - Math.max(AUSTIN_GROUND_ELEVATION_M, cachedGroundAlt));
+  const streetBase = phase === 'ground' ? playerAlt : AUSTIN_ELLIPSOID_GROUND_M;
+  let aglM = Math.max(0, playerAlt - streetBase);
   let totalSpeedMps = Math.hypot(forwardSpeed, verticalSpeed);
 
   if (phase === 'orbit') {
@@ -776,7 +890,7 @@ viewer.scene.preUpdate.addEventListener(() => {
       hudLat = Cesium.Math.toDegrees(carto.latitude);
       hudLng = Cesium.Math.toDegrees(carto.longitude);
       hudHeading = viewer.camera.heading;
-      aglM = Math.max(0, carto.height - AUSTIN_GROUND_ELEVATION_M);
+      aglM = Math.max(0, carto.height - AUSTIN_ELLIPSOID_GROUND_M);
       totalSpeedMps = 0;
     }
   }
@@ -805,7 +919,7 @@ if (initialKey) {
   void loadGoogleTiles(initialKey);
 } else {
   viewer.camera.setView({
-    destination: Cesium.Cartesian3.fromDegrees(-97.7431, 30.2645, 780),
+    destination: Cesium.Cartesian3.fromDegrees(-97.7431, 30.2645, 720),
     orientation: {
       heading: Cesium.Math.toRadians(355),
       pitch: Cesium.Math.toRadians(-35),
